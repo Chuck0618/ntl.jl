@@ -109,32 +109,49 @@ function _check_poly_parents(f::ModPoly, g::ModPoly)
     field(f)
 end
 
-+(f::ModPoly, g::ModPoly) = begin
-    F = _check_poly_parents(f, g)
-    n = max(length(f._coeffs), length(g._coeffs))
-    c = [zero(F) for _ in 1:n]
-    for i in 1:n
-        c[i] = coeff(f, i - 1) + coeff(g, i - 1)
+function +(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
+    _check_poly_parents(f, g)
+    nf, ng = length(f._coeffs), length(g._coeffs)
+    m = min(nf, ng)
+    c = Vector{T}(undef, max(nf, ng))
+    @inbounds for i in 1:m
+        c[i] = f._coeffs[i] + g._coeffs[i]
     end
-    _make_poly(F, c)
+    if nf > ng
+        @inbounds for i in (m + 1):nf; c[i] = f._coeffs[i]; end
+    elseif ng > nf
+        @inbounds for i in (m + 1):ng; c[i] = g._coeffs[i]; end
+    end
+    ModPoly{T,F}(f._field, _trim!(c))
 end
 
--(f::ModPoly, g::ModPoly) = begin
-    F = _check_poly_parents(f, g)
-    n = max(length(f._coeffs), length(g._coeffs))
-    c = [coeff(f, i - 1) - coeff(g, i - 1) for i in 1:n]
-    _make_poly(F, c)
+function -(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
+    _check_poly_parents(f, g)
+    nf, ng = length(f._coeffs), length(g._coeffs)
+    m = min(nf, ng)
+    c = Vector{T}(undef, max(nf, ng))
+    @inbounds for i in 1:m
+        c[i] = f._coeffs[i] - g._coeffs[i]
+    end
+    if nf > ng
+        @inbounds for i in (m + 1):nf; c[i] = f._coeffs[i]; end
+    elseif ng > nf
+        @inbounds for i in (m + 1):ng; c[i] = -g._coeffs[i]; end
+    end
+    ModPoly{T,F}(f._field, _trim!(c))
 end
 -(f::ModPoly) = _make_poly(field(f), [-c for c in f._coeffs])
 
-function poly_mul_schoolbook(f::ModPoly, g::ModPoly)
-    F = _check_poly_parents(f, g)
+function poly_mul_schoolbook(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
+    _check_poly_parents(f, g)
     (iszero(f) || iszero(g)) && return zero(f)
-    c = fill(zero(F), degree(f) + degree(g) + 1)
-    for i in 0:degree(f), j in 0:degree(g)
+    df, dg = degree(f), degree(g)
+    c = Vector{T}(undef, df + dg + 1)
+    fill!(c, f._coeffs[1] - f._coeffs[1])   # 类型稳定的零元(x-x,避免 zero(T) 对带 parent 的系数类型失效)
+    @inbounds for i in 0:df, j in 0:dg
         c[i + j + 1] += f._coeffs[i + 1] * g._coeffs[j + 1]
     end
-    _make_poly(F, c)
+    ModPoly{T,F}(f._field, _trim!(c))
 end
 
 +(f::ModPoly, c::Number) = f + poly(field(f), c)
@@ -172,20 +189,21 @@ end
 >>(f::ModPoly, n::Integer) = RightShift(f, n)
 
 """Polynomial long division. Return `(quotient, remainder)`."""
-function _divrem_buffers(f::ModPoly, g::ModPoly, want_quotient::Bool)
-    F = _check_poly_parents(f, g)
+function _divrem_buffers(f::ModPoly{T,F}, g::ModPoly{T,F}, want_quotient::Bool) where {T,F}
+    _check_poly_parents(f, g)
     iszero(g) && throw(DivideError())
     df, dg = degree(f), degree(g)
-    T = typeof(zero(F))
     df < dg && return (T[], copy(f._coeffs))
 
-    q = want_quotient ? fill(zero(F), df - dg + 1) : T[]
+    # q 必须零初始化:_trim!(r) 会让 length(r) 跳变,循环可能提前结束,
+    # 未赋值的商位数学上为 0。用 x-x 取零元(类型稳定,且对带 parent 的系数类型安全)。
+    q = want_quotient ? fill(f._coeffs[1] - f._coeffs[1], df - dg + 1) : T[]
     r = copy(f._coeffs)
-    lead = LeadCoeff(g)
+    lead = g._coeffs[end]                  # g 非零(上面已查),直接取末系数 ::T,避免 LeadCoeff 的 Any 分支
     lead_inv = isone(lead) ? lead : inv(lead)
     @inbounds while length(r) > dg
         k = length(r) - dg - 1
-        t = r[end] * lead_inv
+        t = r[end] * lead_inv                # ::T
         want_quotient && (q[k + 1] = t)
         # Update the remainder in its existing coefficient buffer. No shifted
         # polynomial, scalar multiple, or subtraction temporary is allocated.
@@ -198,20 +216,20 @@ function _divrem_buffers(f::ModPoly, g::ModPoly, want_quotient::Bool)
     q, r
 end
 
-function DivRem(f::ModPoly, g::ModPoly)
-    F = _check_poly_parents(f, g)
+function DivRem(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
+    _check_poly_parents(f, g)
     q, r = _divrem_buffers(f, g, true)
-    (_make_poly(F, q), _make_poly(F, r))
+    (ModPoly{T,F}(f._field, _trim!(q)), ModPoly{T,F}(f._field, _trim!(r)))
 end
 
-function div(f::ModPoly, g::ModPoly)
+function div(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
     q, _ = _divrem_buffers(f, g, true)
-    _make_poly(field(f), q)
+    ModPoly{T,F}(f._field, _trim!(q))
 end
 
-function rem(f::ModPoly, g::ModPoly)
+function rem(f::ModPoly{T,F}, g::ModPoly{T,F}) where {T,F}
     _, r = _divrem_buffers(f, g, false)
-    _make_poly(field(f), r)
+    ModPoly{T,F}(f._field, _trim!(r))
 end
 
 /(f::ModPoly, g::ModPoly) = div(f, g)
