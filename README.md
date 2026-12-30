@@ -5,7 +5,7 @@
 NTL.jl is inspired by C++ NTL, but it is not a wrapper or an API clone. It is designed to be approachable for new Julia users while providing efficient, tested implementations for research and teaching.
 
 Version: **0.14.0**<br>
-Tested with: **Julia 1.11.7**<br>
+Tested with: **Julia 1.11.9, 1.13.6, and 1.15.0-DEV (nightly)**<br>
 Compatibility target: **Julia 1.9+**
 
 ## Contents
@@ -1070,6 +1070,10 @@ The LLL rows are not at the same verification layer. Native C++ `LLL(det2,B,U)` 
 - Primality uses different witness strategies and is shown only as a reference.
 
 ## Performance optimizations
+
+### Julia 1.13+ compatibility
+
+Julia 1.13 removed `Base.GMP.MPZ.import!`. The packed-polynomial multiplication path in `src/polynomial_mul.jl` now detects its absence and calls GMP's `__gmpz_import` directly through `ccall`, mirroring the existing `__gmpz_export` call. The full test suite passes on Julia 1.11.9, 1.13.6, and 1.15.0-DEV (nightly).
 
 Version 0.14.0 adds the extended interfaces described above. Independent benchmarks on the same server measured:
 

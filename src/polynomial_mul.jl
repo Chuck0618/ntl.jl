@@ -98,7 +98,14 @@ function _packed_polynomial_input(values::Vector{PrimeField{P}}, nails::Int) whe
     # GMP can read the already contiguous words in native byte order.
     words = Sys.WORD_SIZE == 64 ? values : [UInt64(rep(value)) for value in values]
     packed = BigInt(0)
-    Base.GMP.MPZ.import!(packed, length(words), -1, sizeof(UInt64), 0, nails, words)
+    # Julia 1.13 removed Base.GMP.MPZ.import!; call GMP directly instead.
+    if isdefined(Base.GMP.MPZ, :import!)
+        Base.GMP.MPZ.import!(packed, length(words), -1, sizeof(UInt64), 0, nails, words)
+    else
+        ccall((:__gmpz_import, Base.GMP.libgmp), Cvoid,
+              (Ref{BigInt}, Csize_t, Cint, Csize_t, Cint, Csize_t, Ptr{UInt64}),
+              packed, length(words), -1, sizeof(UInt64), 0, nails, words)
+    end
     packed
 end
 
