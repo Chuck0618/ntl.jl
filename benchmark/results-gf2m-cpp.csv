@@ -1,0 +1,16 @@
+workload,package,backend,ms,checksum,trials,note
+gf2e_muladd_m6,C++ NTL,GF2E,6.72124100,9c2887d103958118,15,100000 mul+add; input construction excluded
+gf2x_mul_m6,C++ NTL,GF2X,1.68045800,4ea35ee5e2408eac,15,50000 carry-less mul, deg 5
+gf2x_mulmod_m6,C++ NTL,GF2X,0.38494400,6351494f68a45713,15,5000 MulMod mod deg-6 modulus
+gf2e_inv_m6,C++ NTL,GF2E,0.18966200,75789de7678a9b61,11,2000 inversions
+gf2e_pow2_m6,C++ NTL,GF2E,0.20030200,f4097c91743301dd,11,500 powers x^(2^12)
+gf2e_muladd_m66,C++ NTL,GF2E,18.80983100,eb37938a17c3cfd9,15,100000 mul+add; input construction excluded
+gf2x_mul_m66,C++ NTL,GF2X,2.13964000,1ec17453af191837,15,50000 carry-less mul, deg 65
+gf2x_mulmod_m66,C++ NTL,GF2X,2.33891000,8e7ffab3f65779b0,15,5000 MulMod mod deg-66 modulus
+gf2e_inv_m66,C++ NTL,GF2E,0.74876900,df34f83d39534681,11,2000 inversions
+gf2e_pow2_m66,C++ NTL,GF2E,0.69123200,9875bdb03c1772b6,11,500 powers x^(2^12)
+gf2e_muladd_m132,C++ NTL,GF2E,30.47064800,e0b5b9da134690b7,15,100000 mul+add; input construction excluded
+gf2x_mul_m132,C++ NTL,GF2X,4.39278100,e6e5a4bb43bb5534,15,50000 carry-less mul, deg 131
+gf2x_mulmod_m132,C++ NTL,GF2X,4.13692500,76cfde8626d3cf7d,15,5000 MulMod mod deg-132 modulus
+gf2e_inv_m132,C++ NTL,GF2E,1.33054900,8d40199127369da4,11,2000 inversions
+gf2e_pow2_m132,C++ NTL,GF2E,1.32206300,920173761eeb1d78,11,500 powers x^(2^12)
