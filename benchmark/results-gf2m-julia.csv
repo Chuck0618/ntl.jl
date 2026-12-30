@@ -1,16 +1,16 @@
 workload,package,backend,ms,checksum,trials,note
-gf2e_muladd_m6,NTL.jl,GF2E,15.811487999999999,9c2887d103958118,15,100000 mul+add; input construction excluded
-gf2x_mul_m6,NTL.jl,GF2X,35.700983,4ea35ee5e2408eac,15,50000 carry-less mul, deg 5
-gf2x_mulmod_m6,NTL.jl,GF2X,2.951827,6351494f68a45713,15,5000 MulMod mod deg-6 modulus
-gf2e_inv_m6,NTL.jl,GF2E,15.938794999999999,75789de7678a9b61,11,2000 inversions
-gf2e_pow2_m6,NTL.jl,GF2E,1.132041,f4097c91743301dd,11,500 powers x^(2^12)
-gf2e_muladd_m66,NTL.jl,GF2E,98.50574800000001,eb37938a17c3cfd9,15,100000 mul+add; input construction excluded
-gf2x_mul_m66,NTL.jl,GF2X,65.29127999999999,1ec17453af191837,15,50000 carry-less mul, deg 65
-gf2x_mulmod_m66,NTL.jl,GF2X,44.927213,8e7ffab3f65779b0,15,5000 MulMod mod deg-66 modulus
-gf2e_inv_m66,NTL.jl,GF2E,45.914917,df34f83d39534681,11,2000 inversions
-gf2e_pow2_m66,NTL.jl,GF2E,4.865658,9875bdb03c1772b6,11,500 powers x^(2^12)
-gf2e_muladd_m132,NTL.jl,GF2E,206.180869,e0b5b9da134690b7,15,100000 mul+add; input construction excluded
-gf2x_mul_m132,NTL.jl,GF2X,98.714843,e6e5a4bb43bb5534,15,50000 carry-less mul, deg 131
-gf2x_mulmod_m132,NTL.jl,GF2X,98.14226400000001,76cfde8626d3cf7d,15,5000 MulMod mod deg-132 modulus
-gf2e_inv_m132,NTL.jl,GF2E,77.096863,8d40199127369da4,11,2000 inversions
-gf2e_pow2_m132,NTL.jl,GF2E,9.889791,920173761eeb1d78,11,500 powers x^(2^12)
+gf2e_muladd_m6,NTL.jl,GF2E,17.048068,9c2887d103958118,15,100000 mul+add; input construction excluded
+gf2x_mul_m6,NTL.jl,GF2X,33.811766999999996,4ea35ee5e2408eac,15,50000 carry-less mul, deg 5
+gf2x_mulmod_m6,NTL.jl,GF2X,3.0187109999999997,6351494f68a45713,15,5000 MulMod mod deg-6 modulus
+gf2e_inv_m6,NTL.jl,GF2E,15.727834999999999,75789de7678a9b61,11,2000 inversions
+gf2e_pow2_m6,NTL.jl,GF2E,1.052322,f4097c91743301dd,11,500 powers x^(2^12)
+gf2e_muladd_m66,NTL.jl,GF2E,98.70701799999999,eb37938a17c3cfd9,15,100000 mul+add; input construction excluded
+gf2x_mul_m66,NTL.jl,GF2X,65.281362,1ec17453af191837,15,50000 carry-less mul, deg 65
+gf2x_mulmod_m66,NTL.jl,GF2X,16.176462,8e7ffab3f65779b0,15,5000 MulMod mod deg-66 modulus
+gf2e_inv_m66,NTL.jl,GF2E,53.810024999999996,df34f83d39534681,11,2000 inversions
+gf2e_pow2_m66,NTL.jl,GF2E,4.879772,9875bdb03c1772b6,11,500 powers x^(2^12)
+gf2e_muladd_m132,NTL.jl,GF2E,206.34967500000002,e0b5b9da134690b7,15,100000 mul+add; input construction excluded
+gf2x_mul_m132,NTL.jl,GF2X,95.65742300000001,e6e5a4bb43bb5534,15,50000 carry-less mul, deg 131
+gf2x_mulmod_m132,NTL.jl,GF2X,31.349961000000004,76cfde8626d3cf7d,15,5000 MulMod mod deg-132 modulus
+gf2e_inv_m132,NTL.jl,GF2E,75.523018,8d40199127369da4,11,2000 inversions
+gf2e_pow2_m132,NTL.jl,GF2E,9.818753,920173761eeb1d78,11,500 powers x^(2^12)

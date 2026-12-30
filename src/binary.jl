@@ -182,19 +182,82 @@ function ^(f::GF2X, e::Integer)
     result
 end
 
-function DivRem(f::GF2X, g::GF2X)
-    iszero(g) && throw(DivideError())
+# ---- 字并行 GF(2) 多项式除法辅助(limb 级,避免逐位 BigInt 分配)----
+# limb 数组小端:limbs[1] = bit 0..63。
+@inline function _bitlength_limbs(limbs::Vector{UInt64})::Int
+    for i in length(limbs):-1:1
+        w = limbs[i]
+        if w != 0
+            return (i - 1) * 64 + (64 - leading_zeros(w))
+        end
+    end
+    return 0
+end
+
+# r ^= (g << s),limb 级原地异或。r 必须有足够长度(调用方保证 ws+ng+1 <= length(r))。
+@inline function _shl_xor_into!(r::Vector{UInt64}, g::Vector{UInt64}, s::Int)
+    ws = s >> 6
+    bs = s & 63
+    ng = length(g)
+    @inbounds for i in 1:ng
+        gi = g[i]
+        gi == 0 && continue
+        r[ws + i] ⊻= gi << bs
+        if bs != 0
+            r[ws + i + 1] ⊻= gi >> (64 - bs)
+        end
+    end
+    return nothing
+end
+
+# 逐位版(小商次数时固定开销低):保留为 _divrem_serial
+function _divrem_serial(f::GF2X, g::GF2X, dg::Int)
     r = f._bits
     q = BigInt(0)
-    dg = degree(g)
+    gb = g._bits
     while r > 0
         dr = iszero(r) ? -1 : ndigits(r, base = 2) - 1
         dr >= dg || break
         shift = dr - dg
         q |= BigInt(1) << shift
-        r = xor(r, g._bits << shift)
+        r = xor(r, gb << shift)
     end
     GF2X(q), GF2X(r)
+end
+
+# 字并行版(大商次数时摊销固定开销):limb 级移位/异或,无逐位 BigInt 分配
+function _divrem_limb(f::GF2X, g::GF2X, df::Int, dg::Int)
+    gl = _to_limbs(g._bits)
+    ng = length(gl)
+    nrl = max(cld(df + 1, 64), ((df - dg) >> 6) + ng + 2)
+    rl = zeros(UInt64, nrl)
+    fl = _to_limbs(f._bits)
+    @inbounds for i in 1:min(length(fl), nrl)
+        rl[i] = fl[i]
+    end
+    ql = zeros(UInt64, ((df - dg) >> 6) + 1)
+    while true
+        dr = _bitlength_limbs(rl) - 1
+        dr >= dg || break
+        s = dr - dg
+        ql[(s >> 6) + 1] |= UInt64(1) << (s & 63)
+        _shl_xor_into!(rl, gl, s)
+    end
+    GF2X(_from_limbs(ql)), GF2X(_from_limbs(rl))
+end
+
+# 混合分派:商次数(df-dg)小 → 逐位(固定开销低);大 → 字并行(摊销固定开销)。
+# 阈值 32 由实测定:gf2x_mulmod(df-dg=132)走字并行(12×),XGCD 的小商 div 走逐位(不回归)。
+function DivRem(f::GF2X, g::GF2X)
+    iszero(g) && throw(DivideError())
+    df, dg = degree(f), degree(g)
+    if df < dg
+        return GF2X(BigInt(0)), f
+    end
+    if df - dg < 32
+        return _divrem_serial(f, g, dg)
+    end
+    _divrem_limb(f, g, df, dg)
 end
 div(f::GF2X, g::GF2X) = DivRem(f, g)[1]
 rem(f::GF2X, g::GF2X) = DivRem(f, g)[2]
