@@ -101,13 +101,19 @@ end
 show(io::IO, a::ExtensionElem) = print(io, "ExtensionElem(", parent(a), ", ", rep(a), ")")
 
 function _check_extension_parents(a::ExtensionElem, b::ExtensionElem)
-    parent(a) == parent(b) || throw(ArgumentError("extension parents differ"))
-    parent(a)
+    pa, pb = parent(a), parent(b)
+    # 快路径:同一 parent 对象(常见情形)直接通过,避免 O(n) 模多项式比较
+    if pa !== pb
+        pa == pb || throw(ArgumentError("extension parents differ"))
+    end
+    pa
 end
-+(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); parent(a)(rep(a) + rep(b)))
--(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); parent(a)(rep(a) - rep(b)))
--(a::ExtensionElem) = parent(a)(-rep(a))
-*(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); parent(a)(MulMod(rep(a), rep(b), defining_polynomial(parent(a)))))
+# 注:rep(a) 恒为已归约表示(构造时经 rem;MulMod/+/− 结果次数亦 < deg mod),
+# 故用 _raw_extension 直接包装,省去 parent(a)(...) 里冗余的第二次 rem。
++(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); _raw_extension(parent(a), rep(a) + rep(b)))
+-(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); _raw_extension(parent(a), rep(a) - rep(b)))
+-(a::ExtensionElem) = _raw_extension(parent(a), -rep(a))
+*(a::ExtensionElem, b::ExtensionElem) = (_check_extension_parents(a, b); _raw_extension(parent(a), MulMod(rep(a), rep(b), defining_polynomial(parent(a)))))
 sqr(a::ExtensionElem) = a * a
 
 +(a::ExtensionElem, c::Number) = a + parent(a)(c)
