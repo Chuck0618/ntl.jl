@@ -103,16 +103,58 @@ show(io::IO, f::GF2X) = print(io, "GF2X(0x", string(f._bits, base = 16), ")")
 -(f::GF2X, g::GF2X) = f + g
 -(f::GF2X) = f
 
-function *(f::GF2X, g::GF2X)
-    a = f._bits
-    b = g._bits
-    result = BigInt(0)
-    while b > 0
-        isodd(b) && (result = xor(result, a))
-        a <<= 1
-        b >>= 1
+# ---- 字并行无进位乘(carry-less multiply)----
+# 逐位版 *(f,g) 是 O(deg) 次 BigInt 移位/异或;下面把位掩码拆成 UInt64 limb,
+# 用 O((deg/64)^2) 次 clmul64(UInt128,无 BigInt 分配)替代,大幅减少 BigInt 运算。
+@inline function _clmul64(a::UInt64, b::UInt64)::UInt128
+    r = UInt128(0)
+    while b != 0
+        l = trailing_zeros(b)
+        r ⊻= UInt128(a) << l
+        b &= b - 1
     end
-    GF2X(result)
+    r
+end
+
+function _to_limbs(x::BigInt)
+    limbs = UInt64[]
+    while x != 0
+        push!(limbs, UInt64(x & typemax(UInt64)))
+        x >>= 64
+    end
+    isempty(limbs) && push!(limbs, UInt64(0))
+    limbs
+end
+
+function _from_limbs(limbs::Vector{UInt64})
+    r = BigInt(0)
+    @inbounds for i in length(limbs):-1:1
+        r = (r << 64) | BigInt(limbs[i])
+    end
+    r
+end
+
+function _clmul(a::BigInt, b::BigInt)::BigInt
+    (iszero(a) || iszero(b)) && return BigInt(0)
+    la = _to_limbs(a)
+    lb = _to_limbs(b)
+    r = zeros(UInt64, length(la) + length(lb))
+    @inbounds for i in 1:length(la)
+        ai = la[i]
+        ai == 0 && continue
+        @inbounds for j in 1:length(lb)
+            bj = lb[j]
+            bj == 0 && continue
+            p = _clmul64(ai, bj)
+            r[i + j - 1] ⊻= UInt64(p & 0xFFFFFFFFFFFFFFFF)   # 低 64 位(先掩码再截断,避免 InexactError)
+            r[i + j]     ⊻= UInt64(p >> 64)                  # 高 64 位
+        end
+    end
+    _from_limbs(r)
+end
+
+function *(f::GF2X, g::GF2X)
+    GF2X(_clmul(f._bits, g._bits))
 end
 
 +(f::GF2X, c::Number) = f + GF2X(GF2(c))
