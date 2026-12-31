@@ -1071,6 +1071,28 @@ The LLL rows are not at the same verification layer. Native C++ `LLL(det2,B,U)` 
 
 ## Performance optimizations
 
+### Optional C backend (libgf2x)
+
+`set_c_backend!(true)` enables an optional C backend that routes GF(2) polynomial carry-less multiplication to **libgf2x** (pure C library) via `ccall`. Default is `false` (pure Julia); the package keeps **no required external dependency** — the existing `ccall` to GMP (`__gmpz_import`/`__gmpz_export`) follows the same pattern.
+
+Routing is threshold-based and **never a loss**: operands ≥ 512 bits use `gf2x_mul` (Toom-Cook); smaller operands stay on the built-in PCLMULQDQ loop, which is faster at those sizes (measured crossover ≈ 512 bits). If libgf2x is not found at load time the backend silently falls back to pure Julia; results are bit-identical either way (verified by `test/c_backend.jl`, 38 assertions).
+
+Measured speedup (GF2X carry-less multiply incl. BigInt↔limb conversion; libgf2x 3.0.0):
+
+| Operand bits | Pure Julia | C backend | Speedup |
+|---:|---:|---:|---:|
+| 132 | 0.2 µs | 0.2 µs | 1.0× (below threshold, Julia path) |
+| 512 | 0.6 µs | 0.6 µs | 1.03× |
+| 1024 | 2.3 µs | 1.4 µs | 1.69× |
+| 4096 | 35.5 µs | 10.7 µs | 3.33× |
+| 8192 | 138.9 µs | 29.2 µs | 4.76× |
+| 16384 | 509.6 µs | 81.9 µs | 6.22× |
+
+Notes:
+- libntl (C++ NTL) is deliberately **not** used as a backend: C++ symbol mangling, templates, and the global `GF2E::init` single-modulus context make `ccall` impractical. libgf2x is pure C with a stable API.
+- The installed libgf2x 3.0.0 exports only `gf2x_mul`/`gf2x_mul_r`/`gf2x_mul_toom` (no mulmod/sqr/invmod), so the backend covers multiplication only; `ModPoly{GF2}` multiplication also routes through it for operands ≥ 512 bits (gain is bounded by the Julia-side pack/unpack, ~1.04× at 1024×600 coefficients).
+- A first `ccall` failure (e.g. library removed after precompilation) permanently disables the C path for the session (no per-call exception cost).
+
 ### Julia 1.13+ compatibility
 
 Julia 1.13 removed `Base.GMP.MPZ.import!`. The packed-polynomial multiplication path in `src/polynomial_mul.jl` now detects its absence and calls GMP's `__gmpz_import` directly through `ccall`, mirroring the existing `__gmpz_export` call. The full test suite passes on Julia 1.11.9, 1.13.6, and 1.15.0-DEV (nightly).

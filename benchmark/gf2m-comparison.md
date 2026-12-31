@@ -65,4 +65,6 @@
 
 **PCLMULQDQ 是纯 Julia 实现**:`Base.llvmcall` 调 `llvm.x86.pclmulqdq` 内蕴函数,由 Julia 编译器编译进包,**不链接任何外部库**(区别于 ccall libgf2x)。非 x86 架构自动回退逐位并行(`_HAS_PCLMUL` 守卫)。
 
+> **可选 C 后端**:`set_c_backend!(true)` 可将 ≥512 bit 的 GF(2) 无进位乘经 ccall 路由到 libgf2x(Toom-Cook,16384bit 实测 6.2×)。本基准负载(m≤132)低于阈值、恒走纯 Julia 路径,故表中数字与该开关无关;默认关,结果两条路径逐位一致。详见 ntl.jl README "Optional C backend"。
+
 剩余差距:① `gf2e_muladd` 的 rem(~63%)是 ModPoly 标量除法,可路由到 GF2X 已有的 limb 并行 `_divrem_limb`(待评估);② `gf2e_inv` ~57–84×——XGCD 配现有快速原语已近最优,Itoh–Tsujii 需每域预计算(改动大、求逆非验算热路径)。均不影响现有验算结论。

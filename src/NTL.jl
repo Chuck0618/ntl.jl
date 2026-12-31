@@ -1,6 +1,7 @@
 module NTL
 
 using Random
+import Libdl
 
 import Base: +, -, *, /, ^, inv, zero, one, oneunit, iszero, isone
 import Base: ==, isequal, hash, convert, promote_rule, show, parent, diff, truncate, muladd

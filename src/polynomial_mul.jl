@@ -115,15 +115,18 @@ function _gf2_poly_mul(f::ModPoly{GF2,F}, g::ModPoly{GF2,F}) where {F}
     nprod = nf + ng - 1
     # r 长度 = length(lf)+length(lg) ≥ 最大写入下标 i+j;≥ cld(nprod,64),解包读取在界内
     r = zeros(UInt64, length(lf) + length(lg))
-    @inbounds for i in 1:length(lf)
-        ai = lf[i]
-        ai == 0 && continue
-        @inbounds for j in 1:length(lg)
-            bj = lg[j]
-            bj == 0 && continue
-            p = _clmul64(ai, bj)
-            r[i + j - 1] ⊻= UInt64(p & 0xFFFFFFFFFFFFFFFF)   # 低 64 位
-            r[i + j]     ⊻= UInt64(p >> 64)                  # 高 64 位
+    # C 后端(默认关):操作数 ≥512 bit 时 gf2x_mul(Toom-Cook)快至 5×;否则/失败走下方 Julia 循环
+    if !_c_gf2x_mul_limbs!(r, lf, lg, max(nf, ng))
+        @inbounds for i in 1:length(lf)
+            ai = lf[i]
+            ai == 0 && continue
+            @inbounds for j in 1:length(lg)
+                bj = lg[j]
+                bj == 0 && continue
+                p = _clmul64(ai, bj)
+                r[i + j - 1] ⊻= UInt64(p & 0xFFFFFFFFFFFFFFFF)   # 低 64 位
+                r[i + j]     ⊻= UInt64(p >> 64)                  # 高 64 位
+            end
         end
     end
     c = _gf2_limbs_to_coeffs(r, nprod)

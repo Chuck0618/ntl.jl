@@ -282,6 +282,7 @@ include("elliptic.jl")
 include("naming.jl")
 include("performance_regressions.jl")
 include("factor_smallfield.jl")
+include("c_backend.jl")
 
 
 @testset "PrimeField finite-field iteration" begin

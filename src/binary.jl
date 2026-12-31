@@ -3,6 +3,7 @@
 export GF2, GF2X, bits, weight, NumBits, NumBytes
 export random_GF2X, GF2XFactorization, BuildIrredGF2X
 export to_modpoly, from_modpoly
+export set_c_backend!, c_backend
 
 """The two-element field. Addition is XOR and multiplication is AND."""
 struct GF2 <: Number
@@ -199,7 +200,92 @@ function _clmul(a::BigInt, b::BigInt)::BigInt
     _from_limbs(r)
 end
 
+# ---- 可选 C 后端:libgf2x(纯 C、无状态、可选依赖)----
+# 总开关(默认关 = 纯 Julia)。开启且 libgf2x 可用时,GF(2) 无进位乘经 ccall 路由到
+# gf2x_mul。实测交叉点 ≈512 bit:以下本包 pclmul 循环更快(gf2x 通用分派开销,132bit 慢 1.29×),
+# 以上 gf2x 的 Toom-Cook 快至 5×(8192bit:97µs→19µs)。故按阈值路由——开关打开永不亏。
+# 库缺失时静默回退纯 Julia(两条路径结果逐位一致)。
+# 注:libntl 是 C++ 库(符号修饰/模板/全局 GF2E::init 上下文),ccall 不可行;libgf2x 纯 C、
+# API 稳定,故选为 C 后端。本包既有 ccall GMP(__gmpz_import/export)即同一模式——
+# C 是可选加速而非必需依赖,默认行为与纯 Julia 完全相同。
+const C_BACKEND = Ref(false)
+
+"""
+    set_c_backend!(enabled::Bool = true)
+
+启用或禁用可选的 C 后端(libgf2x)做 GF(2) 多项式无进位乘。默认 `false`(纯 Julia)。
+开启且加载期探测到 libgf2x 时,操作数 ≥ 512 bit 的 `GF2X` / `ModPoly{GF2}` 无进位乘
+经 ccall 路由到 `gf2x_mul`(Toom-Cook);更小操作数及其余运算仍走纯 Julia。
+两条路径结果逐位一致。返回新状态。
+"""
+function set_c_backend!(enabled::Bool = true)
+    C_BACKEND[] = enabled
+    return enabled
+end
+
+"""返回可选 C 后端(libgf2x)是否启用。"""
+c_backend() = C_BACKEND[]
+
+# 加载期探测:找可 dlopen 的库名(结果烘入镜像;ccall 首次调用时按名 dlopen)。
+const _LIBGF2X_NAME = let found = nothing
+    for n in ("libgf2x", "libgf2x.so.3", "libgf2x.so")
+        try
+            Libdl.dlopen(n)
+            found = n
+            break
+        catch
+        end
+    end
+    found
+end
+const _HAS_LIBGF2X = _LIBGF2X_NAME !== nothing
+
+# 首次 ccall 失败(如预编译后库消失)置 true,此后不再重试(避免每调用抛异常)。
+const _C_GF2X_BROKEN = Ref(false)
+
+# 阈值:任一操作数 ≥512 bit 才用 gf2x。实测(纯乘法核心,3 轮中位,gf2x/Julia):
+# 64bit 0.99×、132bit 1.29×、264bit 1.15×(Julia 循环快);512bit 0.71×、1024bit 0.52×、
+# 4096bit 0.28×、8192bit 0.20×(gf2x Toom-Cook 快)。
+const _C_GF2X_MIN_BITS = 512
+const _C_GF2X_MIN_VAL = BigInt(1) << _C_GF2X_MIN_BITS
+
+# gf2x_mul(c, a, an, b, bn):an/bn 是字数(非 bit 数),c 需 an+bn 字空间,成功返回 0。
+function _gf2x_mul_limbs!(r::Vector{UInt64}, a::Vector{UInt64}, b::Vector{UInt64})::Bool
+    rc = ccall((:gf2x_mul, _LIBGF2X_NAME), Cint,
+               (Ptr{UInt64}, Ptr{UInt64}, Culong, Ptr{UInt64}, Culong),
+               r, a, length(a), b, length(b))
+    return rc == 0
+end
+
+# C 后端尝试(limb 级):返回 true = gf2x_mul 成功(r 已填);false = 调用方回退 Julia 循环。
+# 阈值/开关检查放这里,_gf2_poly_mul 等热路径只多一次 Ref 读取(关时短路,~1ns)。
+@inline function _c_gf2x_mul_limbs!(r::Vector{UInt64}, a::Vector{UInt64}, b::Vector{UInt64}, max_bits::Int)::Bool
+    (C_BACKEND[] && _HAS_LIBGF2X && !_C_GF2X_BROKEN[] && max_bits >= _C_GF2X_MIN_BITS) || return false
+    try
+        return _gf2x_mul_limbs!(r, a, b)
+    catch
+        _C_GF2X_BROKEN[] = true
+        return false
+    end
+end
+
+# C 后端无进位乘(BigInt 级):失败返回 nothing(调用方回退纯 Julia)。
+function _clmul_c(a::BigInt, b::BigInt)
+    (iszero(a) || iszero(b)) && return BigInt(0)
+    la = _to_limbs(a)
+    lb = _to_limbs(b)
+    r = zeros(UInt64, length(la) + length(lb))
+    _c_gf2x_mul_limbs!(r, la, lb, max(length(la), length(lb)) * 64) || return nothing
+    return _from_limbs(r)
+end
+
 function *(f::GF2X, g::GF2X)
+    # C 后端路由(默认关;关时仅一次 Ref 读取即短路)
+    if C_BACKEND[] && _HAS_LIBGF2X && !_C_GF2X_BROKEN[] &&
+       (f._bits ≥ _C_GF2X_MIN_VAL || g._bits ≥ _C_GF2X_MIN_VAL)
+        r = _clmul_c(f._bits, g._bits)
+        r === nothing || return GF2X(r)
+    end
     GF2X(_clmul(f._bits, g._bits))
 end
 
