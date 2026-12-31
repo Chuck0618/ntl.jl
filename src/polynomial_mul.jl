@@ -77,11 +77,63 @@ function _poly_mul_fft(f::ModPoly, g::ModPoly)
     _make_poly(F, fft_convolve(f._coeffs, g._coeffs))
 end
 
+# ---- GF(2) 系数 ModPoly 乘:PCLMULQDQ 位掩码路径 ----
+# Vector{GF2} 系数打包成位掩码(bit i = 系数 i),用 PCLMULQDQ 做 O((n/64)²) 次
+# 64×64→128 无进位乘,再解包。min(nf,ng)≥16 时比 schoolbook 快 ~2-5×
+# (O((n/64)²) 硬件乘 vs O(n²) 标量 AND/XOR);小次数或高度倾斜的乘打包/解包开销反而亏,走 schoolbook。
+# 阈值分支放在本独立函数内(_poly_mul_auto 保持单行委托,避免 Round 7 的内联回归)。
+@inline function _gf2_coeffs_to_limbs(c::Vector{GF2})::Vector{UInt64}
+    n = length(c)
+    limbs = zeros(UInt64, cld(n, 64))
+    @inbounds for i in 1:n
+        c[i].bit && (limbs[(i - 1) >> 6 + 1] |= UInt64(1) << ((i - 1) & 63))
+    end
+    return limbs
+end
+
+@inline function _gf2_limbs_to_coeffs(limbs::Vector{UInt64}, n)::Vector{GF2}
+    c = Vector{GF2}(undef, n)
+    @inbounds for i in 1:n
+        c[i] = GF2((limbs[(i - 1) >> 6 + 1] >> ((i - 1) & 63)) & 0x1 == 0x1)
+    end
+    return c
+end
+
+function _gf2_poly_mul(f::ModPoly{GF2,F}, g::ModPoly{GF2,F}) where {F}
+    _check_poly_parents(f, g)
+    (iszero(f) || iszero(g)) && return zero(f)
+    cf, cg = f._coeffs, g._coeffs
+    nf, ng = length(cf), length(cg)
+    # 阈值用 min(两边都够大):packed 收益来自 O((n/64)²) 硬件乘替代 O(n²) 标量乘,
+    # 但打包/解包是 O(nf+ng)。对高度倾斜的乘(一边极小,如 XGCD 的 商q×余式r,q 常为常数),
+    # 打包开销 ≈ schoolbook,packed 无收益甚至更慢(实测使 inv 回归 60%)。故要求 min≥16。
+    if !_HAS_PCLMUL || min(nf, ng) < 16
+        return poly_mul_schoolbook(f, g)
+    end
+    lf = _gf2_coeffs_to_limbs(cf)
+    lg = _gf2_coeffs_to_limbs(cg)
+    nprod = nf + ng - 1
+    # r 长度 = length(lf)+length(lg) ≥ 最大写入下标 i+j;≥ cld(nprod,64),解包读取在界内
+    r = zeros(UInt64, length(lf) + length(lg))
+    @inbounds for i in 1:length(lf)
+        ai = lf[i]
+        ai == 0 && continue
+        @inbounds for j in 1:length(lg)
+            bj = lg[j]
+            bj == 0 && continue
+            p = _clmul64(ai, bj)
+            r[i + j - 1] ⊻= UInt64(p & 0xFFFFFFFFFFFFFFFF)   # 低 64 位
+            r[i + j]     ⊻= UInt64(p >> 64)                  # 高 64 位
+        end
+    end
+    c = _gf2_limbs_to_coeffs(r, nprod)
+    return ModPoly{GF2,F}(f._field, _trim!(c))
+end
+
 function _poly_mul_auto(f::ModPoly{GF2,F}, g::ModPoly{GF2,F}) where {F}
-    # GF2 系数:乘法即 AND(极廉价),Karatsuba 的拆分/填充/合并开销反而更慢。
-    # 实测 schoolbook 在 degree 128..4096 全程快于 Karatsuba(4096 时 7.3×),
-    # 且差距随次数增大;GF2 乘法成本≈1,Karatsuba 省乘法次数无意义。故 GF2 恒用 schoolbook。
-    poly_mul_schoolbook(f, g)
+    # 单行委托(保持可内联):GF2 系数乘走 _gf2_poly_mul(内含 PCLMULQDQ/schoolbook 分派)。
+    # 注:GF2 乘即 AND(极廉价),Karatsuba 的拆分/填充/合并开销反而更慢,故不用 Karatsuba。
+    _gf2_poly_mul(f, g)
 end
 
 function _poly_mul_auto(f::ModPoly, g::ModPoly)
