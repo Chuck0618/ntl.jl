@@ -1077,16 +1077,18 @@ The LLL rows are not at the same verification layer. Native C++ `LLL(det2,B,U)` 
 
 Routing is threshold-based and **never a loss**: operands ≥ 512 bits use `gf2x_mul` (Toom-Cook); smaller operands stay on the built-in PCLMULQDQ loop, which is faster at those sizes (measured crossover ≈ 512 bits). If libgf2x is not found at load time the backend silently falls back to pure Julia; results are bit-identical either way (verified by `test/c_backend.jl`, 38 assertions).
 
-Measured speedup (GF2X carry-less multiply incl. BigInt↔limb conversion; libgf2x 3.0.0):
+Measured (GF2X carry-less multiply incl. BigInt↔limb conversion; libgf2x 3.0.0; C++ side = NTL 11.6.0 `GF2X*`, same random operands, gmk machine):
 
-| Operand bits | Pure Julia | C backend | Speedup |
-|---:|---:|---:|---:|
-| 132 | 0.2 µs | 0.2 µs | 1.0× (below threshold, Julia path) |
-| 512 | 0.6 µs | 0.6 µs | 1.03× |
-| 1024 | 2.3 µs | 1.4 µs | 1.69× |
-| 4096 | 35.5 µs | 10.7 µs | 3.33× |
-| 8192 | 138.9 µs | 29.2 µs | 4.76× |
-| 16384 | 509.6 µs | 81.9 µs | 6.22× |
+| Operand bits | C++ NTL | Pure Julia | C backend | off/C++ | on/C++ | on vs off |
+|---:|---:|---:|---:|---:|---:|---:|
+| 132 | 0.13 µs | 0.34 µs | 0.32 µs | 2.66× | 2.50× | 1.06× |
+| 512 | 0.26 µs | 0.86 µs | 0.92 µs | 3.28× | 3.51× | ~tie |
+| 1024 | 0.83 µs | 2.85 µs | 1.86 µs | 3.43× | 2.24× | 1.53× |
+| 4096 | 7.17 µs | 37.43 µs | 12.04 µs | 5.22× | 1.68× | 3.11× |
+| 8192 | 20.14 µs | 140.71 µs | 30.09 µs | 6.99× | 1.49× | 4.68× |
+| 16384 | 60.55 µs | 492.43 µs | 70.77 µs | 8.13× | **1.17×** | 6.96× |
+
+Rows ≤512 bits stay on the Julia path by threshold routing (132/512 columns are the same code path ± check); the C backend engages from 1024 bits up, closing the gap from 3.4–8.1× to 1.2–2.2× (near parity at 16384 bits; the residual is BigInt↔limb conversion + ccall overhead vs C++ native representation).
 
 Notes:
 - libntl (C++ NTL) is deliberately **not** used as a backend: C++ symbol mangling, templates, and the global `GF2E::init` single-modulus context make `ccall` impractical. libgf2x is pure C with a stable API.
