@@ -914,6 +914,7 @@ y = powermod(g, 42, 97)
 | `xpoly(E)`, `poly(E,c)` | Polynomials with `ExtensionElem` coefficients |
 | `zech_field(E)` | Build a small-field discrete-log representation |
 | `extension_element(a)` | Convert a Zech element back to `ExtensionElem` |
+| `optimizations()`, `set_all_optimizations!`, `set_frobenius_squaring!`, `set_itoh_tsujii_inv!`, `set_barrett_reduction!`, `set_limb_extension_rep!`, `set_vpclmul!`, `set_karatsuba_clmul!`, `set_small_field_tables!` | Optional pure-Julia GF(2^m) acceleration switches, default off (see Performance optimizations) |
 
 ### Matrix and lattice functions
 
