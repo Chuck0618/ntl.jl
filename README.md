@@ -1111,6 +1111,20 @@ Seven independent runtime switches accelerate GF(2^m) extension arithmetic and G
 
 `optimizations()` returns a `NamedTuple` of all seven states; `set_all_optimizations!(true)` flips all seven at once (it leaves `C_BACKEND` untouched).
 
+```julia
+using NTL
+
+NTL.set_all_optimizations!(true)        # enable all seven at once
+NTL.set_barrett_reduction!(true)        # ...or toggle individually
+NTL.set_limb_extension_rep!(true)       # only affects fields built afterwards
+NTL.optimizations()                     # NamedTuple of the current states
+
+# Fields and elements are used exactly as before; results are bit-identical to all-off.
+E = GF2E(GF2X(parse(BigInt, "110492d11fd0db1b78b8ece5947e893721"; base = 16)))
+a, b = rand(E), rand(E)
+a * b, inv(a), a^1024
+```
+
 Measured speedups versus all-off (same machine, checksum-verified bit-identical; full tables and the reproduction script live in the `Chuck0618/benchmark` repo under `gf2m/run_gf2m_opts.sh`):
 
 | Workload | Best single switch | All-on | All-on / C++ NTL |
