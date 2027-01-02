@@ -502,11 +502,14 @@ end
 """Return the pair `(y,x)`; Julia's immutable field elements are not swapped in place."""
 swap(x::PrimeField{P}, y::PrimeField{P}) where {P} = (y, x)
 
+include("switches.jl")
 include("big_mod_ring.jl")
 include("numbertheory.jl")
 include("polynomial.jl")
 include("binary.jl")
+include("gf2_cache.jl")
 include("extension.jl")
+include("gf2_field.jl")
 include("zech.jl")
 include("matrix.jl")
 include("lattice.jl")

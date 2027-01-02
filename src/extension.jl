@@ -4,13 +4,31 @@ export ExtensionField, ExtensionElem, extension_field, GF2E
 export base_field, defining_polynomial, extension_degree, cardinality, gen
 export trace, norm
 
-"""A finite-field parent `F[x]/(m)` with an irreducible defining polynomial."""
-struct ExtensionField{T,F}
+"""
+A finite-field parent `F[x]/(m)` with an irreducible defining polynomial.
+
+The third type parameter `R` is an internal per-field acceleration cache:
+`_NoExtCache` for general fields, `_GF2ExtCache` for GF(2^m) (Frobenius tables,
+Barrett data, small-field tables, optional limb representation). It is chosen
+when the field is constructed.
+"""
+struct ExtensionField{T,F,R}
     _base::F
     _modulus::ModPoly{T,F}
     symbol::Symbol
+    _cache::R
 end
-ExtensionField(F, m::ModPoly) = ExtensionField(F,m,:α)
+function ExtensionField(base, m::ModPoly{T,F}, symbol::Symbol = :α) where {T,F}
+    if base === GF2 && F === DataType
+        cache = _make_gf2_cache(m)
+        return ExtensionField{T,F,typeof(cache)}(base, m, symbol, cache)
+    end
+    return ExtensionField{T,F,_NoExtCache}(base, m, symbol, _NO_EXT_CACHE)
+end
+
+# 元素表示类型由 field 的 cache 类型静态决定,无运行时 Union。
+@inline _extension_rep_type(::Type{T}, ::Type{F}, ::Type{<:_GF2ExtCache}) where {T,F} = ModPoly{T,F}
+@inline _extension_rep_type(::Type{T}, ::Type{F}, ::Type{_GF2ExtCache{true}}) where {T,F} = _LimbBits
 
 # Internal marker: only the parent call may construct an already reduced rep.
 struct _UnsafeExtensionRep end
@@ -25,17 +43,22 @@ then normally construct elements with `E([a0, a1, ...])`, `E(a)`, or `E(p)`.
 This is the canonical extension-element type. Coefficient vectors run from
 low degree to high degree.
 """
-struct ExtensionElem{T,F} <: Number
-    _parent::ExtensionField{T,F}
-    _rep::ModPoly{T,F}
-    function ExtensionElem{T,F}(parent::ExtensionField{T,F}, rep::ModPoly{T,F},
-                       ::_UnsafeExtensionRep) where {T,F}
-        new{T,F}(parent, rep)
+struct ExtensionElem{T,F,R,P} <: Number
+    _parent::ExtensionField{T,F,R}
+    # GF(2^m) 域在构造时可选用 `_LimbBits`(开关 LIMB_EXTENSION_REP);
+    # 否则为 `ModPoly`。P 由构造时的 `_extension_rep_type` 决定,热路径无 Union 字段。
+    _rep::P
+    function ExtensionElem{T,F,R,P}(parent::ExtensionField{T,F,R},
+                       rep::P,
+                       ::_UnsafeExtensionRep) where {T,F,R,P}
+        new{T,F,R,P}(parent, rep)
     end
 end
 
-@inline _raw_extension(E::ExtensionField{T,F}, p::ModPoly{T,F}) where {T,F} =
-    ExtensionElem{T,F}(E, p, _unsafe_extension_rep)
+@inline _raw_extension(E::ExtensionField{T,F,R}, p::ModPoly{T,F}) where {T,F,R} =
+    ExtensionElem{T,F,R,ModPoly{T,F}}(E, p, _unsafe_extension_rep)
+@inline _raw_limb_extension(E::ExtensionField{GF2,DataType,_GF2ExtCache{true}}, x::_LimbBits) =
+    ExtensionElem{GF2,DataType,_GF2ExtCache{true},_LimbBits}(E, x, _unsafe_extension_rep)
 
 """Build an extension parent and optionally verify that `m` is irreducible."""
 function extension_field(F, m::ModPoly; check::Bool = true)
@@ -79,7 +102,9 @@ ExtensionElem(E::ExtensionField, c::Number) = E(c)
 ExtensionElem(E::ExtensionField, a::ExtensionElem) = E(a)
 
 parent(a::ExtensionElem) = a._parent
-rep(a::ExtensionElem) = a._rep
+@inline rep(a::ExtensionElem) = a._rep
+@inline rep(a::ExtensionElem{GF2,DataType,_GF2ExtCache{true},_LimbBits}) =
+    _limb_to_modpoly(a._parent, a._rep)
 base_field(a::ExtensionElem) = base_field(parent(a))
 modulus(a::ExtensionElem) = defining_polynomial(parent(a))
 characteristic(a::ExtensionElem) = characteristic(parent(a))

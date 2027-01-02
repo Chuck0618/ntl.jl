@@ -4,6 +4,7 @@ export GF2, GF2X, bits, weight, NumBits, NumBytes
 export random_GF2X, GF2XFactorization, BuildIrredGF2X
 export to_modpoly, from_modpoly
 export set_c_backend!, c_backend
+export _HAS_VPCLMUL
 
 """The two-element field. Addition is XOR and multiplication is AND."""
 struct GF2 <: Number
@@ -146,6 +147,160 @@ else
     end
 end
 
+# ---- VPCLMULQDQ(256-bit 向量化)与 3-limb Karatsuba(开关控制)---------------
+# 默认关(见 switches.jl)。LLVM 内蕴名为 @llvm.x86.pclmulqdq.256(即 256-bit
+# VPCLMULQDQ:两条 128-bit lane 各做一次 64×64 无进位乘)。只在 x86_64 且
+# /proc/cpuinfo 同时报告 avx 与 vpclmulqdq 时 _HAS_VPCLMUL=true;否则静默回退。
+function _probe_vpclmul()
+    _HAS_PCLMUL || return false
+    Sys.ARCH === :x86_64 || return false
+    found = false
+    try
+        open("/proc/cpuinfo") do io
+            for line in eachline(io)
+                if startswith(line, "flags")
+                    parts = split(line, ':'; limit = 2)
+                    if length(parts) == 2
+                        flags = split(parts[2])
+                        found = ("vpclmulqdq" in flags) && ("avx" in flags)
+                    end
+                    break
+                end
+            end
+        end
+    catch
+        found = false
+    end
+    return found
+end
+const _HAS_VPCLMUL = _probe_vpclmul()
+
+if _HAS_VPCLMUL
+    @inline function _vpclmul2(a0::UInt64, a1::UInt64, b0::UInt64, b1::UInt64)
+        Base.llvmcall("""
+            %az = insertelement <4 x i64> zeroinitializer, i64 %0, i32 0
+            %a = insertelement <4 x i64> %az, i64 %1, i32 2
+            %bz = insertelement <4 x i64> zeroinitializer, i64 %2, i32 0
+            %b = insertelement <4 x i64> %bz, i64 %3, i32 2
+            %r = call <4 x i64> @llvm.x86.pclmulqdq.256(<4 x i64> %a, <4 x i64> %b, i8 0)
+            %r0 = extractelement <4 x i64> %r, i32 0
+            %r1 = extractelement <4 x i64> %r, i32 1
+            %r2 = extractelement <4 x i64> %r, i32 2
+            %r3 = extractelement <4 x i64> %r, i32 3
+            %s0 = insertvalue [4 x i64] undef, i64 %r0, 0
+            %s1 = insertvalue [4 x i64] %s0, i64 %r1, 1
+            %s2 = insertvalue [4 x i64] %s1, i64 %r2, 2
+            %s3 = insertvalue [4 x i64] %s2, i64 %r3, 3
+            ret [4 x i64] %s3
+            """, NTuple{4,UInt64}, Tuple{UInt64,UInt64,UInt64,UInt64}, a0, a1, b0, b1)
+    end
+    @inline function _vpclmul_pair(a0::UInt64, a1::UInt64, b0::UInt64, b1::UInt64)
+        r = _vpclmul2(a0, a1, b0, b1)
+        return (UInt128(r[1]) | (UInt128(r[2]) << 64),
+                UInt128(r[3]) | (UInt128(r[4]) << 64))
+    end
+else
+    @inline _vpclmul_pair(a0::UInt64, a1::UInt64, b0::UInt64, b1::UInt64) =
+        (_clmul64(a0, b0), _clmul64(a1, b1))
+end
+
+# 两个 64×64 积打包一次算(VPCLMUL 开启且 CPU 支持时用 256-bit 指令;否则回退标量)
+@inline function _clmul_pair64(a0::UInt64, a1::UInt64, b0::UInt64, b1::UInt64)
+    if _HAS_VPCLMUL && VPCLMUL[]
+        return _vpclmul_pair(a0, a1, b0, b1)
+    end
+    return (_clmul64(a0, b0), _clmul64(a1, b1))
+end
+
+@inline _lo64(p::UInt128) = UInt64(p & 0xFFFFFFFFFFFFFFFF)
+@inline _hi64(p::UInt128) = UInt64(p >> 64)
+
+@inline function _clmul3_school(a::NTuple{3,UInt64}, b::NTuple{3,UInt64})::NTuple{6,UInt64}
+    r = ntuple(_ -> UInt64(0), Val(6))
+    @inbounds for i in 1:3
+        ai = a[i]
+        ai == 0 && continue
+        for j in 1:3
+            bj = b[j]
+            bj == 0 && continue
+            p = _clmul64(ai, bj)
+            k = i + j - 1
+            r = Base.setindex(r, r[k] ⊻ _lo64(p), k)
+            r = Base.setindex(r, r[k+1] ⊻ _hi64(p), k + 1)
+        end
+    end
+    return r
+end
+
+@inline function _clmul3_karatsuba(a::NTuple{3,UInt64}, b::NTuple{3,UInt64})::NTuple{6,UInt64}
+    p0 = _clmul64(a[1], b[1])
+    p1 = _clmul64(a[2], b[2])
+    p2 = _clmul64(a[3], b[3])
+    s01 = _clmul64(a[1] ⊻ a[2], b[1] ⊻ b[2])
+    s12 = _clmul64(a[2] ⊻ a[3], b[2] ⊻ b[3])
+    s02 = _clmul64(a[1] ⊻ a[3], b[1] ⊻ b[3])
+    p01 = s01 ⊻ p0 ⊻ p1
+    p12 = s12 ⊻ p1 ⊻ p2
+    p02 = s02 ⊻ p0 ⊻ p2
+    return (
+        _lo64(p0),
+        _hi64(p0) ⊻ _lo64(p01),
+        _hi64(p01) ⊻ _lo64(p1) ⊻ _lo64(p02),
+        _hi64(p1) ⊻ _hi64(p02) ⊻ _lo64(p12),
+        _hi64(p12) ⊻ _lo64(p2),
+        _hi64(p2),
+    )
+end
+
+@inline function _clmul3_vpschool(a::NTuple{3,UInt64}, b::NTuple{3,UInt64})::NTuple{6,UInt64}
+    q11, q12 = _clmul_pair64(a[1], a[1], b[1], b[2])
+    q21, q22 = _clmul_pair64(a[2], a[2], b[1], b[2])
+    q31, q32 = _clmul_pair64(a[3], a[3], b[1], b[2])
+    q13, q23 = _clmul_pair64(a[1], a[2], b[3], b[3])
+    q33 = _clmul64(a[3], b[3])
+    return (
+        _lo64(q11),
+        _hi64(q11) ⊻ _lo64(q12) ⊻ _lo64(q21),
+        _hi64(q12) ⊻ _hi64(q21) ⊻ _lo64(q13) ⊻ _lo64(q22) ⊻ _lo64(q31),
+        _hi64(q13) ⊻ _hi64(q22) ⊻ _hi64(q31) ⊻ _lo64(q23) ⊻ _lo64(q32),
+        _hi64(q23) ⊻ _hi64(q32) ⊻ _lo64(q33),
+        _hi64(q33),
+    )
+end
+
+@inline function _clmul3_vp_karatsuba(a::NTuple{3,UInt64}, b::NTuple{3,UInt64})::NTuple{6,UInt64}
+    p0, p1 = _clmul_pair64(a[1], a[2], b[1], b[2])
+    s01, s12 = _clmul_pair64(a[1] ⊻ a[2], a[2] ⊻ a[3], b[1] ⊻ b[2], b[2] ⊻ b[3])
+    p2, s02 = _clmul_pair64(a[3], a[1] ⊻ a[3], b[3], b[1] ⊻ b[3])
+    p01 = s01 ⊻ p0 ⊻ p1
+    p12 = s12 ⊻ p1 ⊻ p2
+    p02 = s02 ⊻ p0 ⊻ p2
+    return (
+        _lo64(p0),
+        _hi64(p0) ⊻ _lo64(p01),
+        _hi64(p01) ⊻ _lo64(p1) ⊻ _lo64(p02),
+        _hi64(p1) ⊻ _hi64(p02) ⊻ _lo64(p12),
+        _hi64(p12) ⊻ _lo64(p2),
+        _hi64(p2),
+    )
+end
+
+# 3×3 limb 无进位乘总入口:开关默认关 → schoolbook(与优化前相同);
+# Karatsuba(6 次 64×64)仅在两个操作数最高 limb 均非零时启用(否则 school 更省)。
+@inline function _clmul3(a::NTuple{3,UInt64}, b::NTuple{3,UInt64})::NTuple{6,UInt64}
+    dense = (a[3] != 0) && (b[3] != 0)
+    if KARATSUBA_CLMUL[]
+        dense || return _clmul3_school(a, b)
+        if VPCLMUL[] && _HAS_VPCLMUL
+            return _clmul3_vp_karatsuba(a, b)
+        end
+        return _clmul3_karatsuba(a, b)
+    elseif VPCLMUL[] && _HAS_VPCLMUL
+        dense && return _clmul3_vpschool(a, b)
+    end
+    return _clmul3_school(a, b)
+end
+
 # BigInt ↔ limb 快速路径(GF2X 乘/除的热路径,转换占原 _clmul 耗时 ~51%):
 # - _to_limbs:直接读 GMP limb(BigInt 内部 d::Ptr{UInt64}、size::Int32),比逐次移位快 ~40×;
 #   带结构守卫,不匹配时回退移位版(跨 Julia 版本安全)。
@@ -181,8 +336,72 @@ function _from_limbs(limbs::Vector{UInt64})
     return r
 end
 
+# VPCLMULQDQ 通用多 limb 路径:每对 b limb 用一条 256-bit 指令同时算
+# ai*b[j]、ai*b[j+1]。@noinline 让关开关时的 `_clmul` 保持原来的小热路径。
+@noinline function _clmul_vp_limbs(la::Vector{UInt64}, lb::Vector{UInt64})::BigInt
+    r = zeros(UInt64, length(la) + length(lb))
+    @inbounds for i in 1:length(la)
+        ai = la[i]
+        ai == 0 && continue
+        j = 1
+        while j + 1 <= length(lb)
+            bj, bj1 = lb[j], lb[j+1]
+            if bj != 0 || bj1 != 0
+                p0, p1 = _vpclmul_pair(ai, ai, bj, bj1)
+                k = i + j - 1
+                r[k]     ⊻= _lo64(p0)
+                r[k+1]   ⊻= _hi64(p0) ⊻ _lo64(p1)
+                r[k+2]   ⊻= _hi64(p1)
+            end
+            j += 2
+        end
+        if j <= length(lb)
+            bj = lb[j]
+            if bj != 0
+                p = _clmul64(ai, bj)
+                k = i + j - 1
+                r[k]   ⊻= _lo64(p)
+                r[k+1] ⊻= _hi64(p)
+            end
+        end
+    end
+    return _from_limbs(r)
+end
+
+@noinline function _clmul_opt(a::BigInt, b::BigInt, vp::Bool, kara::Bool)::BigInt
+    la = _to_limbs(a)
+    lb = _to_limbs(b)
+    if (vp || kara) && length(la) == 3 && length(lb) == 3 &&
+       la[3] != 0 && lb[3] != 0
+        c = _clmul3((la[1], la[2], la[3]), (lb[1], lb[2], lb[3]))
+        return _from_limbs(UInt64[c[1], c[2], c[3], c[4], c[5], c[6]])
+    end
+    if vp
+        return _clmul_vp_limbs(la, lb)
+    end
+    r = zeros(UInt64, length(la) + length(lb))
+    @inbounds for i in 1:length(la)
+        ai = la[i]
+        ai == 0 && continue
+        for j in 1:length(lb)
+            bj = lb[j]
+            bj == 0 && continue
+            p = _clmul64(ai, bj)
+            k = i + j - 1
+            r[k]     ⊻= _lo64(p)
+            r[k+1]   ⊻= _hi64(p)
+        end
+    end
+    return _from_limbs(r)
+end
+
 function _clmul(a::BigInt, b::BigInt)::BigInt
     (iszero(a) || iszero(b)) && return BigInt(0)
+    vp = VPCLMUL[] && _HAS_VPCLMUL
+    kara = KARATSUBA_CLMUL[]
+    if vp || kara
+        return _clmul_opt(a, b, vp, kara)
+    end
     la = _to_limbs(a)
     lb = _to_limbs(b)
     r = zeros(UInt64, length(la) + length(lb))
