@@ -67,4 +67,11 @@
 
 > **可选 C 后端**:`set_c_backend!(true)` 可将 ≥512 bit 的 GF(2) 无进位乘经 ccall 路由到 libgf2x(Toom-Cook,16384bit 实测 6.2×)。本基准负载(m≤132)低于阈值、恒走纯 Julia 路径,故表中数字与该开关无关;默认关,结果两条路径逐位一致。详见 ntl.jl README "Optional C backend"。
 
-剩余差距:① `gf2e_muladd` 的 rem(~63%)是 ModPoly 标量除法,可路由到 GF2X 已有的 limb 并行 `_divrem_limb`(待评估);② `gf2e_inv` ~57–84×——XGCD 配现有快速原语已近最优,Itoh–Tsujii 需每域预计算(改动大、求逆非验算热路径)。均不影响现有验算结论。
+剩余差距:① `gf2e_muladd` 的 rem(~63%)是 ModPoly 标量除法,可路由到 GF2X 已有的 limb 并行 `_divrem_limb`(待评估);② `gf2e_inv` ~57–84×——XGCD 配现有快速原语已近最优。均不影响现有验算结论。
+
+> **7 个纯 Julia 优化开关(后续一轮)**:上表的求逆差距已由 `ITOH_TSUJII_INV` 开关大幅缩小(Itoh–Tsujii
+> 平方链,m=66/132 求逆相对默认路径 4.9–5.7×,全开 28–41×);乘加/幂另有 `BARRETT_REDUCTION`、
+> `FROBENIUS_SQUARING`、`LIMB_EXTENSION_REP`、`SMALL_FIELD_TABLES` 等开关。这些开关**默认全关**(关时与上表
+> 数字逐位一致),开启后 m=132 乘加相对默认路径可达 32.5×、全开已快于 C++ NTL(0.18×)。完整开关说明见
+> ntl.jl README "Optional pure-Julia finite-field acceleration switches";逐开关收益与负面结果见
+> `Chuck0618/benchmark` 仓 `gf2m/run_gf2m_opts.sh` 与 `gf2m-opts-table.md`。

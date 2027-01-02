@@ -1095,6 +1095,42 @@ Notes:
 - The installed libgf2x 3.0.0 exports only `gf2x_mul`/`gf2x_mul_r`/`gf2x_mul_toom` (no mulmod/sqr/invmod), so the backend covers multiplication only; `ModPoly{GF2}` multiplication also routes through it for operands ≥ 512 bits (gain is bounded by the Julia-side pack/unpack, ~1.04× at 1024×600 coefficients).
 - A first `ccall` failure (e.g. library removed after precompilation) permanently disables the C path for the session (no per-call exception cost).
 
+### Optional pure-Julia finite-field acceleration switches
+
+Seven independent runtime switches accelerate GF(2^m) extension arithmetic and GF(2) carry-less multiplication. Every switch defaults to `false` (the original pure-Julia code path, bit-identical results) and adds no required dependency. They are orthogonal to the C backend above and to each other; while off, each hot path adds only a single `Ref` read plus a branch.
+
+| Switch | Setter / getter | Effect (GF(2^m), m ≤ 192 unless noted) |
+|---|---|---|
+| `FROBENIUS_SQUARING` | `set_frobenius_squaring!` / `frobenius_squaring` | `sqr` via a precomputed Frobenius linear map |
+| `ITOH_TSUJII_INV` | `set_itoh_tsujii_inv!` / `itoh_tsujii_inv` | `inv` via an Itoh–Tsujii squaring chain |
+| `BARRETT_REDUCTION` | `set_barrett_reduction!` / `barrett_reduction` | Barrett reduction for extension `*` / `sqr` |
+| `LIMB_EXTENSION_REP` | `set_limb_extension_rep!` / `limb_extension_rep` | isbits 3×UInt64 limb element representation (read at field construction) |
+| `VPCLMUL` | `set_vpclmul!` / `vpclmul` | 256-bit VPCLMULQDQ carry-less multiply (CPU support required) |
+| `KARATSUBA_CLMUL` | `set_karatsuba_clmul!` / `karatsuba_clmul` | 3-limb Karatsuba carry-less multiply |
+| `SMALL_FIELD_TABLES` | `set_small_field_tables!` / `small_field_tables` | mul / inv lookup tables, m ≤ 8 |
+
+`optimizations()` returns a `NamedTuple` of all seven states; `set_all_optimizations!(true)` flips all seven at once (it leaves `C_BACKEND` untouched).
+
+Measured speedups versus all-off (same machine, checksum-verified bit-identical; full tables and the reproduction script live in the `Chuck0618/benchmark` repo under `gf2m/run_gf2m_opts.sh`):
+
+| Workload | Best single switch | All-on | All-on / C++ NTL |
+|---|---|---|---|
+| GF(2⁶) mul-add | limb 2.34× | **5.59×** | 0.40× |
+| GF(2⁶) inv | small-tables 283× | **749×** | 0.11× |
+| GF(2⁶⁶) mul-add | barrett 4.89× | **10.72×** | 0.45× |
+| GF(2⁶⁶) inv | itoh–tsujii 5.71× | **28.35×** | 1.74× |
+| GF(2¹³²) mul-add | barrett 5.99× | **32.54×** | 0.18× |
+| GF(2¹³²) inv | itoh–tsujii 4.86× | **41.27×** | 1.37× |
+| GF(2¹³²) pow2 | frobenius 3.52× | **8.52×** | 0.50× |
+
+(All-on / C++ < 1 means Julia beats C++ NTL 11.6.0 on that workload.) For raw GF2X carry-less multiply, `VPCLMUL` / `KARATSUBA_CLMUL` give 1.46–1.87× over off for operands ≥ 132 bits (best 1.87× at 1024 bits), landing within 1.02–1.09× of C++ NTL at 132–1024 bits but still 2.6–4.5× behind at 4096–16384 bits, where the C backend above is the better tool.
+
+Honest caveats:
+- **Not every switch helps every workload.** `VPCLMUL` / `KARATSUBA_CLMUL` target 3-limb (≥ 129-bit) operands; on small GF2X (6/66-bit) they add dispatch overhead and measure 0.82–0.91×. `BARRETT_REDUCTION` alone makes GF(2⁶) `pow2` 0.64× (the square-and-multiply path pays representation-conversion overhead at tiny m); it wins decisively once combined with the limb representation or at m ≥ 66. Inversions at m = 66/132 get large speedups over the off path but remain ~1.4–1.7× behind C++ NTL.
+- **Lazy tables.** Frobenius / Barrett / Itoh–Tsujii structures are built on first use after a per-field threshold (64 squarings / 8 inversions); small-field tables build on first use. Benchmark figures exclude this one-time build cost.
+- **`LIMB_EXTENSION_REP` is read at field construction.** Toggling it affects only fields created afterwards.
+- **Silent fallback.** `VPCLMUL` requires an AVX + VPCLMULQDQ CPU (probed at load time); unsupported hardware silently uses the scalar path. Every switch is bit-identical on vs off, verified across all 2⁷ = 128 switch combinations on 8 fields by `test/optimization_switches.jl` (11342 assertions).
+
 ### Julia 1.13+ compatibility
 
 Julia 1.13 removed `Base.GMP.MPZ.import!`. The packed-polynomial multiplication path in `src/polynomial_mul.jl` now detects its absence and calls GMP's `__gmpz_import` directly through `ccall`, mirroring the existing `__gmpz_export` call. The full test suite passes on Julia 1.11.9, 1.13.6, and 1.15.0-DEV (nightly).
